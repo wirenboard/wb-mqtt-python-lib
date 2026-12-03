@@ -154,14 +154,14 @@ if __name__ == "__main__":
 
 ## Подключение к сервису
 
-Библиотека работает на Python 3.13 с [aiomqtt](https://github.com/empicano/aiomqtt) 2.x и на контроллерах Wiren Board с Debian trixie. Она поставляется пакетом `python3-wb-mqtt-lib`, который собирается из ветки `main` и появляется в канале unstable репозитория Wiren Board. Пока у пакета альфа-версии, например `0.1.0~alpha1`, и API между ними может меняться.
+Библиотека работает на Python 3.13 с [aiomqtt](https://github.com/empicano/aiomqtt) 2.x и на контроллерах Wiren Board с Debian trixie. Она поставляется пакетом `python3-wb-mqtt-lib`, который собирается из ветки `main` и появляется в канале unstable репозитория Wiren Board. Пока версия пакета ниже 1.0.0, API между версиями может меняться.
 
 Добавьте пакет в `Depends` в `debian/control` сервиса. Если тесты сервиса при сборке импортируют библиотеку, добавьте его и в `Build-Depends`.
 
 ```
 Depends: ${python3:Depends},
          ${misc:Depends},
-         python3-wb-mqtt-lib (>= 0.1.0~alpha1)
+         python3-wb-mqtt-lib (>= 0.1.0)
 ```
 
 Сервис импортирует библиотеку из `wb_mqtt_lib`.

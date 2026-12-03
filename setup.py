@@ -6,7 +6,7 @@ from setuptools import find_packages, setup
 def get_version_from_changelog() -> str:
     """
     Version from the first line of debian/changelog without the part after ~. PEP 440 allows no ~,
-    and after it come the alpha mark and the suffix CI adds on dev branches.
+    and after it comes the suffix CI adds on dev branches.
     """
     with open("debian/changelog", "r", encoding="utf-8") as changelog:
         return changelog.readline().split()[1][1:-1].split("~")[0]
@@ -19,6 +19,6 @@ setup(
     maintainer_email="info@wirenboard.com",
     description="Python library for MQTT and the Wiren Board convention",
     url="https://github.com/wirenboard/wb-mqtt-python-lib",
-    license="MIT",
+    license="MIT-WB",
     packages=find_packages(include=["wb_mqtt_lib", "wb_mqtt_lib.*"]),
 )
