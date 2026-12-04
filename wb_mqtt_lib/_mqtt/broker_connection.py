@@ -19,15 +19,40 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+
+def _disable_dnspython_doh() -> None:
+    """
+    Turns off DNS-over-HTTPS in dnspython, then dnspython does not import httpx and its many modules.
+
+    paho imports dns.resolver when dnspython is installed. dnspython then imports httpx for
+    DNS-over-HTTPS when httpx is installed, and on a controller it is. The library does not use
+    DNS-over-HTTPS. dnspython reads the switch on the first import of dns.query. Thus the call
+    comes before the import of aiomqtt. Other modules in the process also get the switch.
+    A dnspython without the _features module stays as it is.
+    """
+    try:
+        # pylint: disable-next=import-outside-toplevel
+        from dns import _features as dns_features
+
+        dns_features.force("doh", False)
+    except (ImportError, AttributeError):
+        pass
+
+
+_disable_dnspython_doh()
+
+# pylint: disable=wrong-import-position
 import aiomqtt
 from paho.mqtt.matcher import MQTTMatcher
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 from paho.mqtt.subscribeoptions import SubscribeOptions
 
-from .._logs import get_logger
-from .broker_url import BrokerAddress
-from .checks import Payload
+from wb_mqtt_lib._logs import get_logger
+from wb_mqtt_lib._mqtt.broker_url import BrokerAddress
+from wb_mqtt_lib._mqtt.checks import Payload
+
+# pylint: enable=wrong-import-position
 
 # Matches topics against the filters of the subscriptions
 TopicMatcher = MQTTMatcher
