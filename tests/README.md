@@ -10,7 +10,7 @@ python3 -m pytest
 
 ## Что нужно
 
-Debian trixie или контейнер `debian:trixie` с пакетами `mosquitto`, `python3-asyncio-mqtt`, `python3-pytest`, `python3-pytest-asyncio` и `python3-pytest-timeout`. Версии те же, что на контроллере, ставить зависимости через pip не нужно.
+Debian trixie или контейнер `debian:trixie` с пакетами `mosquitto`, `python3-asyncio-mqtt`, `python3-dnspython`, `python3-pytest`, `python3-pytest-asyncio` и `python3-pytest-timeout`. Версии те же, что на контроллере, ставить зависимости через pip не нужно.
 
 Контроллер и общий брокер не нужны, каждый тест запускает свой mosquitto на свободных портах. Брокер настоящий, потому что взаимные блокировки и переподключение на заглушках не ловятся.
 
@@ -38,6 +38,7 @@ Debian trixie или контейнер `debian:trixie` с пакетами `mos
 | `test_leaks.py`            | утечки памяти, задач и подписок при долгой работе               |
 | `test_raw.py`              | `client.raw`                                                    |
 | `test_transports.py`       | транспорты, адрес брокера и логин                               |
+| `test_import.py`           | что меняет в процессе импорт библиотеки                         |
 | `test_broker.py`           | сами помощники и детектор зависаний                             |
 
 Что проверяет каждый тест, написано в его докстринге.

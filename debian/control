@@ -9,6 +9,7 @@ Build-Depends: debhelper-compat (= 13),
                python3-setuptools,
                mosquitto <!nocheck>,
                python3-asyncio-mqtt (>= 2.3.1) <!nocheck>,
+               python3-dnspython <!nocheck>,
                python3-pytest <!nocheck>,
                python3-pytest-asyncio <!nocheck>,
                python3-pytest-timeout <!nocheck>
