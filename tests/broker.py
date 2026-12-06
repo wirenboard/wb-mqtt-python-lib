@@ -523,7 +523,7 @@ class DeadLinkProxy:
 
     While dead is True, everything both ways is read and thrown away. cut() closes every connection, which
     is how such a link finally ends. broker_delay holds what the broker sends, PUBACK too, that many
-    seconds.
+    seconds. drop_client_side() closes only the side of the client, the broker keeps the old connection.
     """
 
     def __init__(self, broker_port: int) -> None:
@@ -531,8 +531,11 @@ class DeadLinkProxy:
         self.port = 0
         self.dead = False
         self.broker_delay = 0.0
+        # A link closed on the side of the client keeps its broker side, until the broker closes it
+        self._keep_broker_side = False
         self._server: Optional[asyncio.AbstractServer] = None
-        self._writers: set[asyncio.StreamWriter] = set()
+        # The broker side of each link by its client side
+        self._links: dict[asyncio.StreamWriter, asyncio.StreamWriter] = {}
 
     def get_url(self) -> str:
         return f"tcp://{HOST}:{self.port}"
@@ -542,8 +545,9 @@ class DeadLinkProxy:
         self.port = self._server.sockets[0].getsockname()[1]
 
     def cut(self) -> None:
-        for writer in list(self._writers):
-            writer.transport.abort()
+        for client_writer, broker_writer in list(self._links.items()):
+            client_writer.transport.abort()
+            broker_writer.transport.abort()
 
     async def drop(self, client: Any) -> None:
         """
@@ -551,6 +555,16 @@ class DeadLinkProxy:
         """
         self.dead = True
         self.cut()
+        await wait_until(lambda: not client.is_connected)
+
+    async def drop_client_side(self, client: Any) -> None:
+        """
+        Close the link on the side of the client only. The client notices it first and connects again with
+        the same client id while the broker still holds the old connection.
+        """
+        self._keep_broker_side = True
+        for client_writer in list(self._links):
+            client_writer.transport.abort()
         await wait_until(lambda: not client.is_connected)
 
     async def restore(self, client: Any) -> None:
@@ -572,17 +586,16 @@ class DeadLinkProxy:
         except OSError:
             client_writer.transport.abort()
             return
-        writers = {client_writer, broker_writer}
-        self._writers |= writers
+        self._links[client_writer] = broker_writer
         try:
             await asyncio.gather(
                 self._pipe(client_reader, broker_writer),
                 self._pipe(broker_reader, client_writer, from_broker=True),
             )
         finally:
-            self._writers -= writers
-            for writer in writers:
-                writer.transport.abort()
+            del self._links[client_writer]
+            client_writer.transport.abort()
+            broker_writer.transport.abort()
 
     async def _pipe(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, from_broker: bool = False
@@ -595,7 +608,8 @@ class DeadLinkProxy:
                 data = await reader.read(65536)
                 if not data:
                     return
-                if self.dead:
+                # What the broker sends to a side the client closed goes nowhere, the broker side stays open
+                if self.dead or (from_broker and self._keep_broker_side and writer.transport.is_closing()):
                     continue
                 if from_broker and self.broker_delay:
                     last_due = max(loop.time() + self.broker_delay, last_due + 0.001)
@@ -606,4 +620,5 @@ class DeadLinkProxy:
         except (ConnectionError, OSError):
             return
         finally:
-            writer.transport.abort()
+            if from_broker or not self._keep_broker_side:
+                writer.transport.abort()

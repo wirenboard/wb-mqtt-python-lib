@@ -138,10 +138,19 @@ class Connection:
     unacknowledged messages and would send them after reconnect, so a command the service was told had
     failed would still reach the driver.
 
-    Use it as an async context manager.
+    Use it as an async context manager. With will_topic the broker publishes will_payload there with
+    will_qos, retained, when the connection ends without DISCONNECT.
     """
 
-    def __init__(self, address: BrokerAddress, identifier: str) -> None:
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        address: BrokerAddress,
+        identifier: str,
+        *,
+        will_topic: Optional[str] = None,
+        will_payload: str = "",
+        will_qos: int = 0,
+    ) -> None:
         self._mqtt_client = aiomqtt.Client(
             address.hostname,
             address.port,
@@ -156,6 +165,7 @@ class Connection:
             timeout=ACK_TIMEOUT_S,
             max_inflight_messages=SEND_WINDOW,
             logger=_logger,
+            will=aiomqtt.Will(will_topic, will_payload, qos=will_qos, retain=True) if will_topic else None,
         )
         self._mqtt_client.pending_calls_threshold = PENDING_CALLS_WARNING
 
@@ -176,6 +186,7 @@ class Connection:
         return self
 
     async def __aexit__(self, *exc_info: Any) -> None:
+        # DISCONNECT without a reason code, the broker drops the will
         try:
             await self._mqtt_client.__aexit__(*exc_info)
         except aiomqtt.MqttError as error:
