@@ -507,10 +507,20 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
         # Nothing awaits between the number and the packet, so the numbers follow the packets
         subscription.retained_packet_number = next(self._packet_numbers)
         self._pending_retained.add(subscription)
+        # The task sends the packet before the first await, as the plain call did. It takes the SUBACK
+        # after a cancelled call too, aiomqtt logs a SUBACK nobody waits for as an error.
+        sending = asyncio.Task(
+            self._connection.subscribe(topic_filter, subscription.qos, subscription.number),
+            loop=asyncio.get_running_loop(),
+            eager_start=True,
+        )
         try:
-            await self._connection.subscribe(topic_filter, subscription.qos, subscription.number)
+            await asyncio.shield(sending)
         except broker_connection.AckTimeout as error:
             logger.debug("SUBACK for %s is late: %s", topic_filter, error)
+        except asyncio.CancelledError:
+            sending.add_done_callback(retrieve_error)
+            raise
 
     def _raise_if_unavailable(self) -> None:
         """
