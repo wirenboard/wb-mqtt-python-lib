@@ -25,6 +25,15 @@ def retrieve_error(future: asyncio.Future) -> None:
         future.exception()
 
 
+def fail_futures(futures: Iterable[asyncio.Future], error: Exception) -> None:
+    """
+    End the waits that are not done yet with the error.
+    """
+    for future in futures:
+        if not future.done():
+            future.set_exception(error)
+
+
 class TaskSet:
     """
     Tasks that run in the background until they end or the owner cancels them.

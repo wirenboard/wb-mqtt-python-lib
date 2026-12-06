@@ -83,8 +83,7 @@ class RawTopics:
             listener = self._listener_registry.create_listener(handler, f"raw {get_handler_name(handler)}")
             self._handlers[handler] = _HandlerRecord(listener)
         record = self._handlers[handler]
-        added = topic_filter not in record.filters
-        if added:
+        if topic_filter not in record.filters:
             record.filters.append(topic_filter)
         try:
             # One bound method per listener, the subscriber calls it once even when filters overlap.
@@ -94,7 +93,10 @@ class RawTopics:
             # Subscribed all the same, the retained messages come after reconnect
             pass
         except BaseException:
-            if added:
+            # The filter stays when another call with the same handler counts on it
+            if topic_filter in record.filters and not self._subscriber.has_callback(
+                topic_filter, record.listener.queue_message
+            ):
                 record.filters.remove(topic_filter)
                 # unsubscribe may have taken the handler off meanwhile, another call may have added it again
                 if not record.filters and self._handlers.get(handler) is record:

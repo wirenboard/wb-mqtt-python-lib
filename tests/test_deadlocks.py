@@ -1,5 +1,6 @@
 """
-Deadlocks: handlers that wait, publish and subscribe, races around timeouts.
+Deadlocks: handlers that wait, publish and subscribe, RPC calls inside handlers and methods, races around
+timeouts.
 """
 
 import asyncio
@@ -8,7 +9,7 @@ from typing import Any, Awaitable, Callable
 
 import pytest
 
-from tests.broker import MosquittoBroker, get_internals, wait_or_dump, wait_until
+from tests.broker import MosquittoBroker, echo, get_internals, wait_or_dump, wait_until
 from tests.conftest import ConnectClient
 from wb_mqtt_lib import Client, Control, ControlType, Message
 from wb_mqtt_lib._convention import topics
@@ -20,14 +21,17 @@ from wb_mqtt_lib._convention import topics
         ("get_control of a new device", 42),
         ("command and wait for the driver", True),
         ("raw.read", {"/config/threshold": b"7"}),
+        ("rpc call", {"n": 1}),
     ],
+    ids=["get_control of a new device", "command and wait for the driver", "raw.read", "rpc call"],
 )
 async def test_handler_waits_for_the_broker_inside_itself(
     driver: Client, client: Client, call: str, expected: object
 ) -> None:
     """
     A handler of a message from the broker waits for the broker in its turn. It subscribes to a new device,
-    waits for the reply to a command or reads retained topics.
+    waits for the reply to a command, reads retained topics or waits for the reply to an RPC call, which
+    comes as a message from the broker too.
     """
     device = await driver.create_device("dev")
     trigger = await device.create_control("trigger", ControlType.VALUE, value=0)
@@ -37,6 +41,7 @@ async def test_handler_waits_for_the_broker_inside_itself(
         await control.set_value(value)
 
     relay.on_command(apply)
+    await driver.rpc.add_method("svc", "Echo", echo)
     await (await driver.create_device("other")).create_control("temp", ControlType.VALUE, value=42)
     await driver.raw.publish("/config/threshold", "7", retain=True)
     remote_trigger = await client.get_control("dev/trigger")
@@ -53,6 +58,7 @@ async def test_handler_waits_for_the_broker_inside_itself(
         "get_control of a new device": get_new_device,
         "command and wait for the driver": command_and_wait,
         "raw.read": lambda: client.raw.read("/config/#"),
+        "rpc call": lambda: client.rpc.call("driver", "svc", "Echo", {"n": 1}, timeout=5),
     }
     result = asyncio.get_running_loop().create_future()
 
@@ -172,3 +178,70 @@ async def test_command_handler_creates_and_removes_a_device(connect: ConnectClie
         await user.raw.publish("/devices/dev/controls/rebuild/on", "1")
 
     await wait_until(lambda: len(done) == 5, timeout=10)
+
+
+async def test_rpc_methods_call_each_other_on_one_connection(client: Client) -> None:
+    """
+    A method of the client calls another method of the same client and waits for it, the caller is the same
+    client too. Twenty such chains run at once.
+    """
+
+    # Timeouts of the calls are longer than the wait of the test. A deadlock ends with a dump of the tasks.
+    async def outer(params: Any) -> Any:
+        middle = await client.rpc.call(client.driver, "svc", "Middle", params, timeout=60)
+        return {"outer": middle}
+
+    async def middle(params: Any) -> Any:
+        return {"middle": await client.rpc.call(client.driver, "svc", "Inner", params, timeout=60)}
+
+    async def inner(params: Any) -> Any:
+        await asyncio.sleep(0.01)
+        return params["n"]
+
+    for name, handler in [("Outer", outer), ("Middle", middle), ("Inner", inner)]:
+        await client.rpc.add_method("svc", name, handler)
+    calls = [client.rpc.call(client.driver, "svc", "Outer", {"n": n}, timeout=60) for n in range(20)]
+
+    assert await wait_or_dump(asyncio.gather(*calls), timeout=30) == [
+        {"outer": {"middle": n}} for n in range(20)
+    ]
+
+
+@pytest.mark.parametrize("seed", range(3))
+async def test_rpc_reply_racing_its_timeout(driver: Client, client: Client, seed: int) -> None:
+    """
+    Replies come around the timeout of their calls. The timeout is two round trips of a call on this machine,
+    the server answers after up to four of them. Some replies come in time and some come late.
+
+    Each call either returns its own result or raises TimeoutError, none hangs and none keeps a record.
+    """
+    rng = random.Random(seed)
+
+    async def late_echo(params: Any) -> Any:
+        await asyncio.sleep(params["delay"])
+        return params["n"]
+
+    await driver.rpc.add_method("svc", "Late", late_echo)
+    loop = asyncio.get_running_loop()
+    round_trips = []
+    for n in range(5):
+        started = loop.time()
+        await client.rpc.call("driver", "svc", "Late", {"n": n, "delay": 0}, timeout=5)
+        round_trips.append(loop.time() - started)
+    round_trip = max(round_trips)
+    outcomes = {"value": 0, "timeout": 0}
+
+    async def one_round(n: int) -> None:
+        params = {"n": n, "delay": rng.uniform(0.0, 4 * round_trip)}
+        try:
+            assert await client.rpc.call("driver", "svc", "Late", params, timeout=2 * round_trip) == n
+            outcomes["value"] += 1
+        except TimeoutError:
+            outcomes["timeout"] += 1
+
+    for n in range(100):
+        await wait_or_dump(one_round(n), timeout=5)
+
+    assert outcomes["value"] > 0 and outcomes["timeout"] > 0, outcomes
+    await wait_until(lambda: get_internals(driver)["rpc requests"] == 0)
+    assert get_internals(client)["rpc calls"] == 0

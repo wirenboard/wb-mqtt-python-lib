@@ -12,6 +12,7 @@ from tests.broker import (
     MosquittoBroker,
     Send,
     get_internals,
+    hold_end_markers,
     intercept_publish,
     lose_end_markers,
     wait_or_dump,
@@ -362,6 +363,43 @@ async def test_subscribe_cancelled_after_unsubscribe_of_its_handler_changes_noth
     await asyncio.sleep(0.2)
     held = 1 if added_again else 0
     assert received == (["/b/x"] if added_again else [])
+    assert get_internals(client)["subscriptions"] == baseline["subscriptions"] + held
+    assert get_internals(client)["listeners"] == baseline["listeners"] + held
+
+
+@pytest.mark.parametrize("cancelled", ["first", "both"])
+async def test_subscribe_cancelled_while_another_call_of_its_handler_waits_keeps_the_subscription(
+    driver: Client, client: Client, monkeypatch: pytest.MonkeyPatch, cancelled: str
+) -> None:
+    """
+    Two raw subscribes of one handler on one filter wait for the broker at once, and the first is cancelled.
+    The second counts on the same subscription, it returns and the handler gets the messages. When both are
+    cancelled, the filter and the listener go.
+    """
+    released = hold_end_markers(client, monkeypatch)
+    received: list[bytes] = []
+
+    def handler(message: Message) -> None:
+        received.append(message.payload)
+
+    baseline = get_internals(client)
+    first = asyncio.ensure_future(client.raw.subscribe("/a/x", handler))
+    second = asyncio.ensure_future(client.raw.subscribe("/a/x", handler))
+    await wait_until(lambda: len(client._subscriber._marker_waits) == 2)  # pylint: disable=protected-access
+    first.cancel()
+    if cancelled == "both":
+        second.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    released.set()
+    await asyncio.gather(second, return_exceptions=True)
+    await driver.raw.publish("/a/x", "live")
+
+    held = 1 if cancelled == "first" else 0
+    if held:
+        await wait_until(lambda: received == [b"live"])
+    else:
+        await asyncio.sleep(0.2)
+        assert not received
     assert get_internals(client)["subscriptions"] == baseline["subscriptions"] + held
     assert get_internals(client)["listeners"] == baseline["listeners"] + held
 

@@ -10,7 +10,7 @@ python3 -m pytest
 
 ## Что нужно
 
-Debian trixie или контейнер `debian:trixie` с пакетами `mosquitto`, `python3-asyncio-mqtt`, `python3-dnspython`, `python3-pytest`, `python3-pytest-asyncio` и `python3-pytest-timeout`. Версии те же, что на контроллере, ставить зависимости через pip не нужно.
+Debian trixie или контейнер `debian:trixie` с пакетами `mosquitto`, `python3-asyncio-mqtt`, `python3-dnspython`, `python3-pytest`, `python3-pytest-asyncio` и `python3-pytest-timeout`. Версии те же, что на контроллере, ставить зависимости через pip не нужно. Для тестов совместимости RPC нужен ещё `python3-mqttrpc` из репозитория Wiren Board. Без него `test_rpc_compatibility.py` пропускается, а сборка пакета без него не начнётся.
 
 Контроллер и общий брокер не нужны, каждый тест запускает свой mosquitto на свободных портах. Брокер настоящий, потому что взаимные блокировки и переподключение на заглушках не ловятся.
 
@@ -33,10 +33,12 @@ Debian trixie или контейнер `debian:trixie` с пакетами `mos
 | `test_ownership.py`        | объекты по имени и смену владельца имени                        |
 | `test_lifecycle.py`        | `connect()` и `close()`                                         |
 | `test_reconnect.py`        | перезапуски брокера, мёртвую связь и повтор своего состояния    |
-| `test_deadlocks.py`        | обработчики, которые сами ждут брокер                           |
+| `test_deadlocks.py`        | обработчики и методы RPC, которые сами ждут брокер              |
 | `test_multiple_clients.py` | несколько клиентов в одном процессе                             |
 | `test_leaks.py`            | утечки памяти, задач и подписок при долгой работе               |
 | `test_raw.py`              | `client.raw`                                                    |
+| `test_rpc.py`              | `client.rpc`                                                    |
+| `test_rpc_compatibility.py` | совместимость `client.rpc` с python3-mqttrpc                    |
 | `test_transports.py`       | транспорты, адрес брокера и логин                               |
 | `test_import.py`           | что меняет в процессе импорт библиотеки                         |
 | `test_broker.py`           | сами помощники и детектор зависаний                             |

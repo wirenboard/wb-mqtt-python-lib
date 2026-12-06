@@ -3,6 +3,7 @@ What the broker accepts in a topic, a filter, a QoS and a payload. Nothing here 
 convention.
 """
 
+import math
 from typing import Any, Union
 
 # What a publication takes as its payload
@@ -153,3 +154,15 @@ def is_int(value: Any) -> bool:
     Whether the value is an int. bool is an int in Python, here it is not.
     """
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_number(value: Any) -> bool:
+    return is_int(value) or isinstance(value, float)
+
+
+def is_finite(number: Union[int, float]) -> bool:
+    try:
+        return math.isfinite(number)
+    except OverflowError:
+        # An int too large for a float
+        return False

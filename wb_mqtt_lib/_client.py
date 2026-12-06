@@ -1,5 +1,5 @@
 """
-Client: one broker connection, reconnect, the devices of the service and its background tasks.
+Client: one broker connection, reconnect, the devices of the service, its RPC and its background tasks.
 """
 
 import asyncio
@@ -10,6 +10,7 @@ from typing import Any, Coroutine, Optional
 
 from wb_mqtt_lib._convention.device_manager import DeviceManager
 from wb_mqtt_lib._convention.devices import Control, Device
+from wb_mqtt_lib._convention.rpc import Rpc, RpcManager
 from wb_mqtt_lib._convention.state import State
 from wb_mqtt_lib._convention.values import DeviceSnapshot, TitleLike, check_name
 from wb_mqtt_lib._errors import ClientClosedError, InvalidNameError, LoginRejectedError
@@ -52,8 +53,9 @@ class Client:  # pylint: disable=too-many-instance-attributes
     """
     One connection to the broker and the devices of the service, for the whole time the service runs.
 
-    A service usually needs one client. A second one makes sense only for devices under another driver name,
-    each client has its own devices and sees those of the other as foreign. A closed client stays closed.
+    A service usually needs one client. A second one makes sense only for devices or RPC methods under
+    another driver name, each client has its own devices and sees those of the other as foreign. A closed
+    client stays closed.
 
     Examples:
         async with Client(driver="wb-mqtt-example") as client:
@@ -87,6 +89,14 @@ class Client:  # pylint: disable=too-many-instance-attributes
         self.raw = RawTopics(
             self._subscriber, self._publisher, self._listener_registry, is_closed=self._is_closed
         )
+        self._rpc_manager = RpcManager(
+            driver,
+            self._subscriber,
+            self._publisher,
+            get_client_id=self._get_client_id,
+            is_closed=self._is_closed,
+        )
+        self.rpc = Rpc(self._rpc_manager)
 
         # Sessions with the broker, from connect() to close()
         self._client_id = ""
@@ -176,17 +186,22 @@ class Client:  # pylint: disable=too-many-instance-attributes
 
     async def close(self) -> None:
         """
-        Stop handlers and background tasks, then disconnect. Devices stay in the broker.
+        Stop handlers, RPC requests and background tasks, erase the RPC announcements, then disconnect.
+        Devices stay in the broker.
 
         Other code that waits for the broker gets ClientClosedError. Own changes not sent while the link
-        was down are dropped. Safe to call from a handler or a background task of this client and from
-        several tasks at once. A cancelled call stops waiting, the cleanup goes on.
+        was down are dropped. Safe to call from a handler, an RPC method or a background task of this client
+        and from several tasks at once. A cancelled call stops waiting, the cleanup goes on.
         """
         caller = asyncio.current_task()
         if self._close_task is None:
             self._closed = True
             self._close_task = asyncio.create_task(self._close(caller), name=f"close {self.driver}")
-        elif caller in self._service_tasks or self._listener_registry.is_listener_task(caller):
+        elif (
+            caller in self._service_tasks
+            or self._listener_registry.is_listener_task(caller)
+            or self._rpc_manager.is_request_task(caller)
+        ):
             return
         await asyncio.shield(self._close_task)
 
@@ -400,6 +415,7 @@ class Client:  # pylint: disable=too-many-instance-attributes
                 self._connected_event.clear()
                 self._subscriber.connection_lost()
                 self._publisher.connection_lost()
+                self._rpc_manager.connection_lost()
                 if reported_connected:
                     self._connection_listeners.emit_event(_ClientEvent.CONNECTION, (False,))
                 await self._publisher.wait_ended_session()
@@ -433,6 +449,7 @@ class Client:  # pylint: disable=too-many-instance-attributes
         self._publisher.mark_closing()
         await self._listener_registry.stop_all(spare=caller)
         await self._service_tasks.cancel_all_tasks(spare=caller)
+        await self._rpc_manager.close(spare=caller)
         self._subscriber.fail_waits()
         await self._device_manager.close()
         await self._stop_sessions()
@@ -465,6 +482,9 @@ class Client:  # pylint: disable=too-many-instance-attributes
 
     def _is_closed(self) -> bool:
         return self._closed
+
+    def _get_client_id(self) -> str:
+        return self._client_id
 
     def _make_control(self, device_name: str, control_name: str) -> Control:
         return Control(device_name, control_name, self._device_manager)

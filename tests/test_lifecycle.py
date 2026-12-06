@@ -168,6 +168,9 @@ async def test_calls_after_close_raise_instead_of_hanging(driver: Client, client
         client.raw.publish("/x", "1"),
         client.raw.read("/x"),
         client.raw.subscribe("/x", print),
+        client.rpc.call("other", "svc", "Get", timeout=1),
+        client.rpc.wait_method("other", "svc", "Get", timeout=1),
+        client.rpc.add_method("svc", "Get", print),
     ]
     for call in calls:
         with pytest.raises(ClientClosedError):

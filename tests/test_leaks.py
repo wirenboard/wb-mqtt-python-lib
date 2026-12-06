@@ -20,13 +20,14 @@ import pytest
 
 from tests.broker import (
     MosquittoBroker,
+    echo,
     get_control_object,
     get_internals,
     wait_or_dump,
     wait_until,
 )
 from tests.conftest import ConnectClient
-from wb_mqtt_lib import Client, Control, ControlType, Message
+from wb_mqtt_lib import Client, Control, ControlType, Message, RpcError
 
 WARM_UP_CYCLES = 20
 MEASURED_CYCLES = 100
@@ -155,7 +156,44 @@ async def test_raw_subscribe_read_and_unsubscribe_cycles_leave_nothing(client: C
         "service tasks": 0,
         "internal tasks": 0,
         "waits": 0,
+        "rpc calls": 0,
+        "rpc method waits": 0,
+        "rpc requests": 0,
     }
+
+
+async def test_rpc_cycles_leave_nothing(driver: Client, client: Client) -> None:
+    """
+    A method served and removed under ever new names, calls that return, fail and time out, waits for
+    a method that time out.
+    """
+
+    async def cycle(index: int) -> None:
+        await driver.rpc.add_method("svc", f"m{index}", echo)
+        await client.rpc.wait_method("driver", "svc", f"m{index}", timeout=5)
+        assert await client.rpc.call("driver", "svc", f"m{index}", {"n": index}, timeout=5) == {"n": index}
+        with pytest.raises(RpcError):
+            await client.rpc.call("driver", "svc", "missing", timeout=5)
+        with pytest.raises(TimeoutError):
+            await client.rpc.call("nobody", "svc", "m", timeout=0.001)
+        with pytest.raises(TimeoutError):
+            await client.rpc.wait_method("nobody", "svc", f"m{index}", timeout=0.001)
+        await driver.rpc.remove_method("svc", f"m{index}")
+
+    def requests_done() -> bool:
+        # A request task ends when the broker confirmed its reply, a moment after the caller got it
+        return get_internals(driver)["rpc requests"] == 0
+
+    await driver.rpc.add_method("svc", "keep", echo)
+    growth = await wait_or_dump(get_object_growth(cycle), timeout=120)
+    await wait_until(requests_done)
+    client_counts, driver_counts = get_internals(client), get_internals(driver)
+    await wait_or_dump(cycle(0), timeout=10)
+    await wait_until(requests_done)
+
+    assert not growth
+    assert (get_internals(client), get_internals(driver)) == (client_counts, driver_counts)
+    assert client_counts["rpc calls"] == client_counts["rpc method waits"] == 0
 
 
 async def test_waits_that_time_out_leave_nothing(client: Client, level: Control) -> None:
