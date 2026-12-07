@@ -66,6 +66,8 @@ SEND_WINDOW = 100
 # Every handler publishes on its own, a burst easily has dozens of publications waiting for the broker,
 # and aiomqtt warns about each one above this number
 PENDING_CALLS_WARNING = 10_000
+# QoS the broker publishes the will with
+WILL_QOS = 1
 # MQTT reason codes of a rejected login, a bad user name or password and not authorized
 _LOGIN_REJECTED_CODES = (134, 135)
 
@@ -139,17 +141,16 @@ class Connection:
     failed would still reach the driver.
 
     Use it as an async context manager. With will_topic the broker publishes will_payload there with
-    will_qos, retained, when the connection ends without DISCONNECT.
+    WILL_QOS, retained, when the connection ends without DISCONNECT.
     """
 
-    def __init__(  # pylint: disable=too-many-arguments
+    def __init__(
         self,
         address: BrokerAddress,
         identifier: str,
         *,
         will_topic: Optional[str] = None,
         will_payload: str = "",
-        will_qos: int = 0,
     ) -> None:
         self._mqtt_client = aiomqtt.Client(
             address.hostname,
@@ -165,7 +166,7 @@ class Connection:
             timeout=ACK_TIMEOUT_S,
             max_inflight_messages=SEND_WINDOW,
             logger=_logger,
-            will=aiomqtt.Will(will_topic, will_payload, qos=will_qos, retain=True) if will_topic else None,
+            will=aiomqtt.Will(will_topic, will_payload, qos=WILL_QOS, retain=True) if will_topic else None,
         )
         self._mqtt_client.pending_calls_threshold = PENDING_CALLS_WARNING
 

@@ -24,7 +24,7 @@ from wb_mqtt_lib._listeners import (
 from wb_mqtt_lib._logs import get_logger
 from wb_mqtt_lib._mqtt import broker_connection
 from wb_mqtt_lib._mqtt.broker_url import DEFAULT_BROKER_URL, parse_broker_url
-from wb_mqtt_lib._mqtt.publisher import PUBLICATION_QOS, Publisher
+from wb_mqtt_lib._mqtt.publisher import Publisher
 from wb_mqtt_lib._mqtt.raw_topics import RawTopics
 from wb_mqtt_lib._mqtt.subscriber import Subscriber
 from wb_mqtt_lib._tasks import TaskSet
@@ -426,7 +426,6 @@ class Client:  # pylint: disable=too-many-instance-attributes
             self._client_id,
             will_topic=topics.device_error(self._will.device_name),
             will_payload=self._will.error.to_mqtt(),
-            will_qos=PUBLICATION_QOS,
         )
 
     async def _read_until_stop(self, connection: broker_connection.Connection) -> None:
