@@ -30,7 +30,9 @@ from wb_mqtt_lib._convention.values import (
     DeviceSnapshot,
     TitleLike,
     TranslatedTitle,
+    check_error_flags,
     check_name,
+    get_checked_topic,
     parse_control_meta,
     parse_device_meta,
     parse_meta_fields,
@@ -44,13 +46,11 @@ from wb_mqtt_lib._errors import (
     ClientClosedError,
     ControlMissingError,
     DeviceTakenError,
-    InvalidNameError,
     NotOwnError,
     ReadonlyControlError,
 )
 from wb_mqtt_lib._listeners import Handler, ListenerRegistry
 from wb_mqtt_lib._logs import get_logger
-from wb_mqtt_lib._mqtt import checks
 from wb_mqtt_lib._mqtt.broker_connection import Message
 from wb_mqtt_lib._mqtt.publisher import Publisher
 from wb_mqtt_lib._mqtt.subscriber import Subscriber
@@ -176,8 +176,8 @@ class DeviceManager:  # pylint: disable=too-many-public-methods,too-many-instanc
         check_name(name, "device")
         title = TranslatedTitle.parse(title)
         device_topics = topics.DeviceTopics(
-            meta=_get_checked_topic(topics.device_meta(name), "device"),
-            error=_get_checked_topic(topics.device_error(name), "device"),
+            meta=get_checked_topic(topics.device_meta(name), "device"),
+            error=get_checked_topic(topics.device_error(name), "device"),
         )
         device = self.state.ensure_device(name)
         _check_not_created(name, device)
@@ -260,9 +260,9 @@ class DeviceManager:  # pylint: disable=too-many-public-methods,too-many-instanc
         self._raise_if_closed()
         check_name(control_name, "control")
         control_topics = topics.ControlTopics(
-            value=_get_checked_topic(topics.control_value(device_name, control_name), "control"),
-            meta=_get_checked_topic(topics.control_meta(device_name, control_name), "control"),
-            error=_get_checked_topic(topics.control_error(device_name, control_name), "control"),
+            value=get_checked_topic(topics.control_value(device_name, control_name), "control"),
+            meta=get_checked_topic(topics.control_meta(device_name, control_name), "control"),
+            error=get_checked_topic(topics.control_error(device_name, control_name), "control"),
         )
         try:
             control_type = ControlType(control_type)
@@ -281,7 +281,7 @@ class DeviceManager:  # pylint: disable=too-many-public-methods,too-many-instanc
         meta = ControlMeta(control_type=control_type, **fields)
 
         # Initial error and value
-        _check_error_flags(error)
+        check_error_flags(error)
         payload = None
         if value is not None:
             if control_type == ControlType.PUSHBUTTON:
@@ -356,7 +356,7 @@ class DeviceManager:  # pylint: disable=too-many-public-methods,too-many-instanc
         await self._wait_for_broker(published)
 
     async def set_control_error(self, device_name: str, control_name: str, error: ControlErrorFlags) -> None:
-        _check_error_flags(error)
+        check_error_flags(error)
         self._require_own_device(device_name)
         control = self._require_existing_control(device_name, control_name)
         if error == control.error:
@@ -366,13 +366,25 @@ class DeviceManager:  # pylint: disable=too-many-public-methods,too-many-instanc
         await self._wait_for_broker(published)
 
     async def set_device_error(self, name: str, error: ControlErrorFlags) -> None:
-        _check_error_flags(error)
+        check_error_flags(error)
         device = self._require_own_device(name)
         if error == device.error:
             return
         published = self._put_error(device.topics.error, error)
         self.state.set_device_error(name, error)
         await self._wait_for_broker(published)
+
+    def overwrite_will(self, name: str) -> None:
+        """
+        After reconnect, put the error of the will device back over the will the broker published when the
+        previous connection broke. A device with an error gets it back from the replay. Without an error
+        the topic is erased here, after the replay. A device that is not own stays untouched, its next
+        create_device erases what the will left.
+        """
+        device = self.state.get_device(name)
+        if device is None or device.ownership is not Ownership.OWN or device.error:
+            return
+        self._put_error(device.topics.error, ControlErrorFlags.NONE)
 
     async def update_control_meta(
         self, device_name: str, control_name: str, **fields: Unpack[ControlMetaFields]
@@ -717,21 +729,6 @@ class DeviceManager:  # pylint: disable=too-many-public-methods,too-many-instanc
 def _check_not_created(name: str, device: DeviceRecord) -> None:
     if device.ownership is Ownership.OWN:
         raise AlreadyCreatedError(f"device {name} exists already")
-
-
-def _get_checked_topic(topic: str, entity: str) -> checks.CheckedTopic:
-    """
-    A topic of an own device or control. A name that makes it longer than the broker takes is an invalid name.
-    """
-    try:
-        return checks.CheckedTopic(topic)
-    except ValueError as error:
-        raise InvalidNameError(f"{entity} name makes a topic the broker refuses: {error}") from error
-
-
-def _check_error_flags(error: Any) -> None:
-    if not isinstance(error, ControlErrorFlags):
-        raise TypeError(f"error must be ControlErrorFlags, got {error!r}")
 
 
 def _get_control_topics_to_erase(control: ControlRecord) -> list[str]:

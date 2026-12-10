@@ -13,6 +13,7 @@ from wb_mqtt_lib._convention.values import (
     DeviceMeta,
     DeviceSnapshot,
     TranslatedTitle,
+    Will,
 )
 from wb_mqtt_lib._errors import (
     AlreadyCreatedError,
@@ -55,4 +56,5 @@ __all__ = [
     "RpcError",
     "RpcErrorCode",
     "TranslatedTitle",
+    "Will",
 ]

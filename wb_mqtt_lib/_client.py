@@ -8,11 +8,12 @@ import enum
 import uuid
 from typing import Any, Coroutine, Optional
 
+from wb_mqtt_lib._convention import topics
 from wb_mqtt_lib._convention.device_manager import DeviceManager
 from wb_mqtt_lib._convention.devices import Control, Device
 from wb_mqtt_lib._convention.rpc import Rpc, RpcManager
 from wb_mqtt_lib._convention.state import State
-from wb_mqtt_lib._convention.values import DeviceSnapshot, TitleLike, check_name
+from wb_mqtt_lib._convention.values import DeviceSnapshot, TitleLike, Will, check_name
 from wb_mqtt_lib._errors import ClientClosedError, InvalidNameError, LoginRejectedError
 from wb_mqtt_lib._listeners import (
     ConnectionHandler,
@@ -65,16 +66,23 @@ class Client:  # pylint: disable=too-many-instance-attributes
         driver: driver name of the service. It goes into the meta of every own device and into the client id.
         broker_url: unix:///path/to/socket, tcp://host:port or ws://host:port/path. A login goes
             as user:password@ before the host, percent-encoded.
+        will: Last Will. Every connection carries it, until close().
 
     Raises:
         InvalidNameError: the driver name is invalid.
         ValueError: the URL is invalid.
+        TypeError: will is not a Will.
     """
 
-    def __init__(self, driver: str, broker_url: str = DEFAULT_BROKER_URL) -> None:
+    def __init__(
+        self, driver: str, broker_url: str = DEFAULT_BROKER_URL, *, will: Optional[Will] = None
+    ) -> None:
         check_name(driver, "driver")
+        if will is not None and not isinstance(will, Will):
+            raise TypeError(f"will must be Will, got {will!r}")
         self.driver = driver
         self._address = parse_broker_url(broker_url)
+        self._will = will
 
         # Components the client hands the work to
         self._subscriber = Subscriber()
@@ -187,7 +195,7 @@ class Client:  # pylint: disable=too-many-instance-attributes
     async def close(self) -> None:
         """
         Stop handlers, RPC requests and background tasks, erase the RPC announcements, then disconnect.
-        Devices stay in the broker.
+        Devices stay in the broker, and the broker does not publish the will.
 
         Other code that waits for the broker gets ClientClosedError. Own changes not sent while the link
         was down are dropped. Safe to call from a handler, an RPC method or a background task of this client
@@ -375,13 +383,15 @@ class Client:  # pylint: disable=too-many-instance-attributes
         while not self._stop_requested.is_set():
             reported_connected = False
             try:
-                async with broker_connection.Connection(self._address, self._client_id) as connection:
+                async with self._make_connection() as connection:
                     # connect() gave up or close() began while this attempt waited for CONNACK
                     if self._stop_requested.is_set():
                         return
                     connected_once = True
                     await self._subscriber.connection_restored(connection)
                     self._publisher.connection_restored(connection)
+                    if self._will is not None:
+                        self._device_manager.overwrite_will(self._will.device_name)
                     await self._subscriber.publish_resubscription_marker()
                     self._connected_event.set()
                     self._connection_listeners.emit_event(_ClientEvent.CONNECTION, (True,))
@@ -422,6 +432,16 @@ class Client:  # pylint: disable=too-many-instance-attributes
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stop_requested.wait(), delay)
             delay = min(delay * 2, RECONNECT_MAX_DELAY_S)
+
+    def _make_connection(self) -> broker_connection.Connection:
+        if self._will is None:
+            return broker_connection.Connection(self._address, self._client_id)
+        return broker_connection.Connection(
+            self._address,
+            self._client_id,
+            will_topic=topics.device_error(self._will.device_name),
+            will_payload=self._will.error.to_mqtt(),
+        )
 
     async def _read_until_stop(self, connection: broker_connection.Connection) -> None:
         """

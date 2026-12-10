@@ -39,6 +39,7 @@ Debian trixie или контейнер `debian:trixie` с пакетами `mos
 | `test_raw.py`              | `client.raw`                                                    |
 | `test_rpc.py`              | `client.rpc`                                                    |
 | `test_rpc_compatibility.py` | совместимость `client.rpc` с python3-mqttrpc                    |
+| `test_will.py`             | завещание, его снятие после переподключения, `close()` без него |
 | `test_transports.py`       | транспорты, адрес брокера и логин                               |
 | `test_import.py`           | что меняет в процессе импорт библиотеки                         |
 | `test_broker.py`           | сами помощники и детектор зависаний                             |
