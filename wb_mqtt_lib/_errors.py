@@ -3,6 +3,8 @@ Errors the library raises. Link errors of aiomqtt reach the service as BrokerDis
 and LoginRejectedError.
 """
 
+from typing import Any, Optional
+
 
 class MqttLibError(Exception):
     """
@@ -62,11 +64,31 @@ class DeviceTakenError(MqttLibError, ValueError):
 
 class AlreadyCreatedError(MqttLibError, ValueError):
     """
-    The device or the control was created by this client already.
+    The device or the control was created by this client already, or the RPC method is served already.
     """
+
+
+class RpcError(MqttLibError):
+    """
+    An MQTT-RPC error. A call raises it when the server answers with an error. A method handler raises it
+    to answer with its own code.
+
+    Args:
+        code: the error code, see RpcErrorCode. None when the reply carries no integer code.
+        message: the error text.
+        data: details, a string or another JSON value. None when the reply carries none.
+    """
+
+    def __init__(self, code: Optional[int], message: str, data: Any = None) -> None:
+        details = "" if data is None else f": {data}"
+        super().__init__(f"{message} [{code}]{details}")
+        self.code = code
+        self.message = message
+        self.data = data
 
 
 class InvalidNameError(MqttLibError, ValueError):
     """
-    A device, control or driver name, or a control address, that would break the topics or the connection.
+    A device, control or driver name, a control address, or an RPC service or method name, that would break
+    the topics or the connection.
     """

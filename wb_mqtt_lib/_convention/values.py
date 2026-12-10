@@ -6,7 +6,6 @@ on the controller, so it is parsed leniently. A broken field is dropped, a broke
 """
 
 import json
-import math
 from dataclasses import dataclass, field, fields
 from decimal import Decimal
 from enum import Flag, StrEnum, auto
@@ -18,7 +17,9 @@ from wb_mqtt_lib._errors import InvalidNameError
 from wb_mqtt_lib._logs import get_logger
 from wb_mqtt_lib._mqtt.checks import (
     CheckedTopic,
+    is_finite,
     is_int,
+    is_number,
     is_refused_by_broker,
     is_utf8_text,
 )
@@ -86,11 +87,12 @@ _FORBIDDEN_NAME_CHARS = frozenset("/+#")
 
 def check_name(name: str, entity: str) -> None:
     """
-    Reject a device, control or driver name that would break the topic structure or the connection.
+    Reject a device, control, driver, RPC service or RPC method name that would break the topic structure
+    or the connection.
 
     Args:
         name: the name to check.
-        entity: whose name it is, "device", "control" or "driver", for the error text.
+        entity: whose name it is, "device", "control", "driver", "service" or "method", for the error text.
 
     Raises:
         InvalidNameError: the name is empty or contains /, +, #, a control character or another character
@@ -105,7 +107,8 @@ def check_name(name: str, entity: str) -> None:
 
 def get_checked_topic(topic: str, entity: str) -> CheckedTopic:
     """
-    A topic of an own device or control. A name that makes it longer than the broker takes is an invalid name.
+    A topic of an own device, control or RPC method. A name that makes it longer than the broker takes is an
+    invalid name.
     """
     try:
         return CheckedTopic(topic)
@@ -355,9 +358,9 @@ def parse_meta_fields(meta_fields: Mapping[str, Any]) -> dict[str, Any]:
         number = meta_fields.get(name)
         if number is None:
             continue
-        if not _is_number(number):
+        if not is_number(number):
             raise TypeError(f"{name} must be a number, got {number!r}")
-        if not _is_finite(number):
+        if not is_finite(number):
             raise ValueError(f"{name} must be a finite number, got {number!r}")
         if name == "precision" and number <= 0:
             raise ValueError(f"precision must be a positive number, got {number!r}")
@@ -413,7 +416,7 @@ def parse_control_meta(payload: str) -> tuple[Optional[ControlMeta], Optional[Co
         (meta, error). meta is None when the payload is not a JSON object with a string type, the control
         is then incomplete. error is None when there is no error key.
     """
-    data = _parse_json_object(payload)
+    data = parse_json_object(payload)
     if data is None or not isinstance(data.get("type"), str):
         return None, None
 
@@ -468,7 +471,7 @@ def parse_device_meta(payload: str) -> Optional[DeviceMeta]:
     """
     JSON meta of a foreign device, None when the payload is not a JSON object.
     """
-    data = _parse_json_object(payload)
+    data = parse_json_object(payload)
     if data is None:
         return None
     return DeviceMeta(TranslatedTitle.from_meta(data.get("title")), _str_or_none(data.get("driver")))
@@ -530,7 +533,7 @@ def to_payload(meta: ControlMeta, value: Any) -> str:
         return "1"
 
     if control_type in _NUMBER_TYPES:
-        if not _is_number(value) or not _is_finite(value):
+        if not is_number(value) or not is_finite(value):
             raise TypeError(f"{control_type} control takes a finite number, got {value!r}")
         return _format_number(value, meta.precision)
 
@@ -615,7 +618,7 @@ def _parse_bool(payload: str) -> bool:
     # The convention writes a switch as «1» or «0». Another number is True, as wb-mqtt-serial writes it
     # into a coil and wb-rules reads it.
     number = _parse_number(payload)
-    if not _is_finite(number):
+    if not is_finite(number):
         raise ValueError(f"a finite number expected, got {payload!r}")
     return number != 0
 
@@ -625,19 +628,7 @@ def _parse_bool(payload: str) -> bool:
 # ------------------------------------------------------------
 
 
-def _is_number(value: Any) -> bool:
-    return is_int(value) or isinstance(value, float)
-
-
-def _is_finite(number: Union[int, float]) -> bool:
-    try:
-        return math.isfinite(number)
-    except OverflowError:
-        # An int too large for a float
-        return False
-
-
-def _parse_json_object(payload: str) -> Optional[dict]:
+def parse_json_object(payload: Union[str, bytes]) -> Optional[dict]:
     try:
         data = json.loads(payload)
     except (ValueError, RecursionError):
@@ -650,7 +641,7 @@ def _str_or_none(value: Any) -> Optional[str]:
 
 
 def _number_or_none(value: Any) -> Optional[float]:
-    return value if _is_number(value) and _is_finite(value) else None
+    return value if is_number(value) and is_finite(value) else None
 
 
 def _precision_or_none(value: Any) -> Optional[float]:

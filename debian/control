@@ -10,6 +10,7 @@ Build-Depends: debhelper-compat (= 13),
                mosquitto <!nocheck>,
                python3-asyncio-mqtt (>= 2.3.1) <!nocheck>,
                python3-dnspython <!nocheck>,
+               python3-mqttrpc <!nocheck>,
                python3-pytest <!nocheck>,
                python3-pytest-asyncio <!nocheck>,
                python3-pytest-timeout <!nocheck>
@@ -24,3 +25,4 @@ Description: Python library for MQTT and the Wiren Board convention
  Asyncio library for Wiren Board services. It connects to the MQTT broker,
  publishes the service's devices by the Wiren Board MQTT convention, reads
  devices of other drivers and works with topics outside the convention.
+ It also has an MQTT-RPC client and server.

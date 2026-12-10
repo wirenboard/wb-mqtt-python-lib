@@ -69,6 +69,9 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
         self._topic_matcher = broker_connection.TopicMatcher()
         # How many subscriptions each callback has, a callback with one needs no check for repeats
         self._subscription_counts: Counter[MessageCallback] = Counter()
+        # Calls of subscribe that count on a callback on a filter, the finished ones and those that wait.
+        # A call that fails takes the callback off only when no other call counts on it.
+        self._claims: Counter[tuple[str, MessageCallback]] = Counter()
         self._subscription_numbers = itertools.count(1)
         # Order of SUBSCRIBE and marker packets. The broker handles them in this order, so a marker answers
         # every SUBSCRIBE sent before it.
@@ -171,7 +174,8 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
         The first callback on a filter subscribes, and the broker sends the retained messages. A callback that
         joins a subscribed filter gets them from the subscription at once, nothing goes to the broker.
         The same callback on the same filter again adds nothing and waits until the retained messages
-        of the subscription have arrived.
+        of the subscription have arrived. A call that fails or is cancelled takes the callback off only when
+        no other call with it on the filter counts on it.
 
         Args:
             topic_filters: MQTT filters, + and # allowed.
@@ -188,25 +192,26 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
         for topic_filter in topic_filters:
             checks.check_filter(topic_filter)
         checks.check_qos(qos)
-        added_filters: list[str] = []
+        claimed_filters: list[str] = []
         try:
             # A new filter subscribes, a known one takes the callback and hands it the retained messages
             async with self._lock:
                 retained_arriving = False
                 for topic_filter in topic_filters:
                     subscription = self._subscriptions.get(topic_filter)
-                    if subscription is None:
+                    is_new = subscription is None
+                    if is_new:
                         subscription = self._add_subscription(topic_filter, qos, callback)
-                        added_filters.append(topic_filter)
-                        if self._connected:
-                            try:
-                                await self._send_subscribe(topic_filter, subscription)
-                            except broker_connection.LinkLost as error:
-                                # Restored by connection_restored after reconnect
-                                logger.debug("Subscription to %s deferred: %s", topic_filter, error)
                     elif callback not in subscription.callbacks:
                         self._add_callback(subscription, callback)
-                        added_filters.append(topic_filter)
+                    self._claims[(topic_filter, callback)] += 1
+                    claimed_filters.append(topic_filter)
+                    if is_new and self._connected:
+                        try:
+                            await self._send_subscribe(topic_filter, subscription)
+                        except broker_connection.LinkLost as error:
+                            # Restored by connection_restored after reconnect
+                            logger.debug("Subscription to %s deferred: %s", topic_filter, error)
                     retained_arriving = retained_arriving or subscription.retained_packet_number is not None
 
             # close() may have begun while the call waited for the lock or a SUBACK
@@ -214,12 +219,12 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
             if retained_arriving:
                 await self.wait_retained_end()
 
-        # Without a link the callback stays subscribed, any other failure takes back what the call added
+        # Without a link the callback stays, another failure takes back what no other call counts on
         except BrokerDisconnectedError:
             raise
         except BaseException:
-            for topic_filter in added_filters:
-                await self.unsubscribe(topic_filter, callback)
+            for topic_filter in claimed_filters:
+                await self._release_claim(topic_filter, callback)
             raise
 
     async def unsubscribe(
@@ -245,6 +250,7 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
             if subscription is None or callback not in subscription.callbacks:
                 return
             subscription.callbacks.discard(callback)
+            self._claims.pop((topic_filter, callback), None)
             self._subscription_counts[callback] -= 1
             if not self._subscription_counts[callback]:
                 del self._subscription_counts[callback]
@@ -360,6 +366,13 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
         if elapsed > SLOW_DISPATCH_S:
             logger.warning("Dispatching %s took %.2f s", topic, elapsed)
 
+    def has_callback(self, topic_filter: str, callback: MessageCallback) -> bool:
+        """
+        Whether the callback is on the filter.
+        """
+        subscription = self._subscriptions.get(topic_filter)
+        return subscription is not None and callback in subscription.callbacks
+
     def is_delivering_retained(self, topic: str, callback: MessageCallback) -> bool:
         """
         Whether a subscription of the callback on the topic still gets the retained messages of its SUBSCRIBE,
@@ -454,6 +467,17 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
         self._subscription_counts[callback] += 1
         return subscription
 
+    async def _release_claim(self, topic_filter: str, callback: MessageCallback) -> None:
+        """
+        A call of subscribe failed. The callback leaves the filter, unless another call counts on it.
+        """
+        claim = (topic_filter, callback)
+        self._claims[claim] -= 1
+        if self._claims[claim] <= 0:
+            del self._claims[claim]
+        # Another call can join while this one waits for the lock
+        await self.unsubscribe(topic_filter, callback, is_still_needed=lambda: self._claims[claim] > 0)
+
     def _add_callback(self, subscription: _Subscription, callback: MessageCallback) -> None:
         subscription.callbacks.add(callback)
         self._subscription_counts[callback] += 1
@@ -483,10 +507,20 @@ class Subscriber:  # pylint: disable=too-many-instance-attributes
         # Nothing awaits between the number and the packet, so the numbers follow the packets
         subscription.retained_packet_number = next(self._packet_numbers)
         self._pending_retained.add(subscription)
+        # The task sends the packet before the first await, as the plain call did. It takes the SUBACK
+        # after a cancelled call too, aiomqtt logs a SUBACK nobody waits for as an error.
+        sending = asyncio.Task(
+            self._connection.subscribe(topic_filter, subscription.qos, subscription.number),
+            loop=asyncio.get_running_loop(),
+            eager_start=True,
+        )
         try:
-            await self._connection.subscribe(topic_filter, subscription.qos, subscription.number)
+            await asyncio.shield(sending)
         except broker_connection.AckTimeout as error:
             logger.debug("SUBACK for %s is late: %s", topic_filter, error)
+        except asyncio.CancelledError:
+            sending.add_done_callback(retrieve_error)
+            raise
 
     def _raise_if_unavailable(self) -> None:
         """

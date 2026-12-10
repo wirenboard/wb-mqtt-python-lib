@@ -59,6 +59,13 @@ BROKER_READS: dict[str, Callable[[Any], Awaitable[Any]]] = {
 }
 
 
+async def echo(params: Any) -> Any:
+    """
+    RPC method handler that answers with its params.
+    """
+    return params
+
+
 def get_internals(client: Any) -> dict[str, int]:
     """
     Counts inside a client that would grow on a leak.
@@ -71,6 +78,9 @@ def get_internals(client: Any) -> dict[str, int]:
         "service tasks": len(client._service_tasks),
         "internal tasks": client._device_manager.task_count,
         "waits": client._device_manager.state.wait_count,
+        "rpc calls": client._rpc_manager.call_count,
+        "rpc method waits": client._rpc_manager.method_wait_count,
+        "rpc requests": client._rpc_manager.request_count,
     }
 
 
@@ -80,6 +90,24 @@ def lose_end_markers(client: Any, monkeypatch: Any) -> None:
     """
     # pylint: disable=protected-access
     monkeypatch.setattr(client._subscriber, "_marker_arrived", lambda topic: None)
+
+
+def hold_end_markers(client: Any, monkeypatch: Any) -> asyncio.Event:
+    """
+    Hold the markers that end retained delivery until the returned event is set. Subscriptions wait
+    for the broker that long.
+    """
+    # pylint: disable=protected-access
+    subscriber = client._subscriber
+    publish_marker = subscriber._publish_marker
+    released = asyncio.Event()
+
+    async def held_marker(number: int) -> None:
+        await released.wait()
+        await publish_marker(number)
+
+    monkeypatch.setattr(subscriber, "_publish_marker", held_marker)
+    return released
 
 
 def get_device_object(client: Any, name: str) -> Any:
