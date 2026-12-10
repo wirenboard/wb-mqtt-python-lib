@@ -13,12 +13,15 @@ import itertools
 import json
 from typing import Any, Callable, Optional, Union
 
-from wb_mqtt_lib._convention.values import check_name, parse_json_object
+from wb_mqtt_lib._convention.values import (
+    check_name,
+    get_checked_topic,
+    parse_json_object,
+)
 from wb_mqtt_lib._errors import (
     AlreadyCreatedError,
     BrokerDisconnectedError,
     ClientClosedError,
-    InvalidNameError,
     RpcError,
 )
 from wb_mqtt_lib._listeners import BACKLOG_WARNING, check_handler_arguments
@@ -530,12 +533,7 @@ def _get_method_topic(driver: str, service: str, method: str) -> str:
     check_name(driver, "driver")
     check_name(service, "service")
     check_name(method, "method")
-    topic = f"{RPC_ROOT}/{driver}/{service}/{method}"
-    try:
-        checks.check_topic(topic)
-    except ValueError as error:
-        raise InvalidNameError(f"RPC names make a topic the broker refuses: {error}") from error
-    return topic
+    return get_checked_topic(f"{RPC_ROOT}/{driver}/{service}/{method}", "RPC")
 
 
 def _check_timeout(timeout: float) -> None:

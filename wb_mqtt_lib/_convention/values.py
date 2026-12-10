@@ -107,7 +107,8 @@ def check_name(name: str, entity: str) -> None:
 
 def get_checked_topic(topic: str, entity: str) -> CheckedTopic:
     """
-    A topic of an own device or control. A name that makes it longer than the broker takes is an invalid name.
+    A topic of an own device, control or RPC method. A name that makes it longer than the broker takes is an
+    invalid name.
     """
     try:
         return CheckedTopic(topic)

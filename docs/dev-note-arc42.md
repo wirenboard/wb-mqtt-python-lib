@@ -618,7 +618,7 @@ client.rpc.remove_method(service="svc", method="Get")
 | имя устройства, контрола, драйвера, сервиса и метода RPC | `values.check_name` | пустое имя, `/`, `+`, `#`, символы из `checks.is_refused_by_broker` |
 | длина топиков своего устройства и контрола | `checks.CheckedTopic` в `DeviceManager.create_device` и `create_control` | имя, с которым `/meta/error` устройства или контрола длиннее 65535 байт |
 | завещание | `values.Will` | неверное имя устройства, `/meta/error` длиннее 65535 байт, ошибка не `ControlErrorFlags` или `NONE` |
-| длина топика метода RPC | `checks.check_topic` в `rpc._get_method_topic` | имена, с которыми топик метода длиннее 65535 байт |
+| длина топика метода RPC | `checks.CheckedTopic` в `rpc._get_method_topic` | имена, с которыми топик метода длиннее 65535 байт |
 | символы, которые брокер не примет | `checks.is_refused_by_broker` | C0, DEL, C1, суррогаты, нехарактеры Unicode. Правила те же, что у `mosquitto_validate_utf8` в брокере, своя реализация на Python |
 | поля меты своего контрола | `values.parse_meta_fields` | неизвестные поля, неверные типы, нечисловые и бесконечные `precision`, `minimum`, `maximum`, неположительный `precision`, неверные заголовок и enum, тексты без UTF-8 |
 | значение на запись | `values.to_payload` | тип не по контролу, целое вместо bool, NaN, бесконечность и целое больше float в числе, текст без UTF-8, пустая строка, `None` в команде чужому |
