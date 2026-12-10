@@ -46,6 +46,7 @@ from wb_mqtt_lib import (
     MqttLibError,
     NotOwnError,
     TranslatedTitle,
+    Will,
 )
 from wb_mqtt_lib._mqtt import broker_connection
 from wb_mqtt_lib._mqtt import subscriber as subscriber_module
@@ -519,6 +520,8 @@ async def test_invalid_name_is_refused_before_the_broker_hears_of_it(
     with pytest.raises(InvalidNameError) as error:
         Client(name)
     assert isinstance(error.value, MqttLibError) and isinstance(error.value, ValueError)
+    with pytest.raises(InvalidNameError):
+        Will(name)
 
     assert get_internals(client)["subscriptions"] == subscriptions
     assert list(await read_retained(broker.port, "#")) == ["/devices/dev/meta"]

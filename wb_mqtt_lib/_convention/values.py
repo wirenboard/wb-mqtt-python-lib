@@ -13,9 +13,15 @@ from enum import Flag, StrEnum, auto
 from types import MappingProxyType
 from typing import Any, Literal, Mapping, Optional, TypedDict, Union
 
+from wb_mqtt_lib._convention import topics
 from wb_mqtt_lib._errors import InvalidNameError
 from wb_mqtt_lib._logs import get_logger
-from wb_mqtt_lib._mqtt.checks import is_int, is_refused_by_broker, is_utf8_text
+from wb_mqtt_lib._mqtt.checks import (
+    CheckedTopic,
+    is_int,
+    is_refused_by_broker,
+    is_utf8_text,
+)
 
 logger = get_logger(__name__)
 
@@ -95,6 +101,16 @@ def check_name(name: str, entity: str) -> None:
     forbidden = {char for char in name if char in _FORBIDDEN_NAME_CHARS or is_refused_by_broker(char)}
     if forbidden:
         raise InvalidNameError(f"{entity} name {name!r} contains forbidden characters {sorted(forbidden)}")
+
+
+def get_checked_topic(topic: str, entity: str) -> CheckedTopic:
+    """
+    A topic of an own device or control. A name that makes it longer than the broker takes is an invalid name.
+    """
+    try:
+        return CheckedTopic(topic)
+    except ValueError as error:
+        raise InvalidNameError(f"{entity} name makes a topic the broker refuses: {error}") from error
 
 
 # ------------------------------------------------------------
@@ -234,6 +250,39 @@ _ERROR_LETTERS = (
     (ControlErrorFlags.WRITE, "w"),
     (ControlErrorFlags.POLL, "p"),
 )
+
+
+def check_error_flags(error: Any) -> None:
+    if not isinstance(error, ControlErrorFlags):
+        raise TypeError(f"error must be ControlErrorFlags, got {error!r}")
+
+
+@dataclass(frozen=True)
+class Will:
+    """
+    Last Will of a client. When the service loses the broker without close(), the broker itself puts
+    the error on the own device. MQTT gives a connection one will, so it covers one device.
+
+    Args:
+        device_name: name of the own device. The service may create it after connect().
+        error: the error the broker puts on the device, READ by default.
+
+    Raises:
+        InvalidNameError: the device name is invalid.
+        TypeError: error is not ControlErrorFlags.
+        ValueError: error is NONE. Such a will would erase the error of the device instead of setting it.
+    """
+
+    device_name: str
+    error: ControlErrorFlags = ControlErrorFlags.READ
+
+    def __post_init__(self) -> None:
+        check_name(self.device_name, "device")
+        get_checked_topic(topics.device_error(self.device_name), "device")
+        check_error_flags(self.error)
+        if not self.error:
+            raise ValueError("the will needs an error, NONE would erase the error of the device")
+
 
 # ------------------------------------------------------------
 # Meta of controls

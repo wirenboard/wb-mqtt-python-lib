@@ -123,6 +123,62 @@ async def test_slow_listener_does_not_delay_another(level: Control) -> None:
     await wait_until(lambda: fast_seen == [0, 1], timeout=1)
 
 
+async def test_one_function_on_two_controls_runs_in_two_queues(client: Client) -> None:
+    """
+    One function on on_value of two controls gets a queue for each. Its call for the first control waits,
+    and the call for the second control runs meanwhile.
+    """
+    device = await client.create_device("dev")
+    first = await device.create_control("first", ControlType.VALUE)
+    second = await device.create_control("second", ControlType.VALUE)
+    seen = []
+
+    async def handler(control: Control, _value: Any, _previous: Any) -> None:
+        seen.append(control.name)
+        if control.name == "first":
+            await asyncio.sleep(30)
+
+    first.on_value(handler)
+    second.on_value(handler)
+    await first.set_value(1)
+    await second.set_value(1)
+
+    await wait_until(lambda: sorted(seen) == ["first", "second"])
+
+
+async def test_device_handler_runs_the_events_of_all_controls_in_one_queue(client: Client) -> None:
+    """
+    on_control_value of a device has one queue for all its controls. A call that waits holds the events
+    of the other controls, and the calls never interleave.
+    """
+    device = await client.create_device("dev")
+    first = await device.create_control("first", ControlType.VALUE)
+    second = await device.create_control("second", ControlType.VALUE)
+    calls = []
+
+    async def handler(control: Control, _value: Any, _previous: Any) -> None:
+        calls.append(("start", control.name))
+        await asyncio.sleep(0.05)
+        calls.append(("end", control.name))
+
+    device.on_control_value(handler)
+    for value in (1, 2):
+        await first.set_value(value)
+        await second.set_value(value)
+
+    await wait_until(lambda: len(calls) == 8)
+    assert calls == [
+        ("start", "first"),
+        ("end", "first"),
+        ("start", "second"),
+        ("end", "second"),
+        ("start", "first"),
+        ("end", "first"),
+        ("start", "second"),
+        ("end", "second"),
+    ]
+
+
 async def test_device_listeners_cover_existing_and_new_controls(driver: Client, client: Client) -> None:
     """
     Device listeners get existing controls at once and controls created later.
